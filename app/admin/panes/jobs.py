@@ -115,10 +115,9 @@ class JobsPane(Pane):
                                          confirm="Run", danger=not dry_run)
         if not ok:
             return
-        args = ["run", job.path] + (["--dry-run"] if dry_run else [])
         mode = "dry run" if dry_run else "live sync"
         audit("job run started", job=job.name, mode=mode)
-        code = await self.admin.run_command(f"{'Dry run' if dry_run else 'Sync'}: {job.name}", args, message)
+        code = await self.admin.run_job(f"{'Dry run' if dry_run else 'Sync'}: {job.name}", job, dry_run, message)
         audit("job run finished", job=job.name, mode=mode, exit=code)
         await self.reload()
 

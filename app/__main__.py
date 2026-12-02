@@ -5,7 +5,7 @@ import logging
 import sys
 from typing import Optional
 
-from . import config, mailer, ops, runner, settings, tick
+from . import config, mailer, ops, runner, rununit, settings, tick
 from .config import Config, ConfigError
 from .dashboard import Client
 from .rsync import StopRequest
@@ -36,6 +36,18 @@ def _cmd_run(args: argparse.Namespace, cfg: Config, client: Client) -> int:
     stop = StopRequest()
     with runner.stop_on_signals(stop):
         ok = runner.run_job(job, cfg, client, dry_run=args.dry_run, stop=stop)
+    return 0 if ok else 1
+
+
+def _cmd_run_unit(args: argparse.Namespace, cfg: Config, client: Client) -> int:
+    options = rununit.parse_instance(args.instance)
+    if options is None:
+        print(f"'{args.instance}' is not a run unit instance name (JOB_ID.FLAGS)", file=sys.stderr)
+        return 2
+    job = config.find_job(options["job_id"], cfg)
+    stop = StopRequest()
+    with runner.stop_on_signals(stop):
+        ok = runner.run_job(job, cfg, client, dry_run=options["dry_run"], stop=stop)
     return 0 if ok else 1
 
 
@@ -156,6 +168,9 @@ def build_parser() -> argparse.ArgumentParser:
     run = add("run", _cmd_run, "run one sync job now")
     run.add_argument("job", help="job id, job name, file name (config/jobs/NAME.yaml) or a path to a job file")
     run.add_argument("--dry-run", action="store_true", help="pass --dry-run to rsync (still reported to the dashboard)")
+    run_unit = sub.add_parser("run-unit")  # no help text: it is started by the run unit, not typed
+    run_unit.set_defaults(func=_cmd_run_unit)
+    run_unit.add_argument("instance")
     stop = add("stop", _cmd_stop, "stop a running job gracefully; it resumes on its next run")
     stop.add_argument("job", help="job id or name")
     verify = add("verify", _cmd_verify, "compare source and destination without syncing (all jobs unless one is named)")

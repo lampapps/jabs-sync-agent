@@ -21,6 +21,7 @@ Mirrors directories with rsync on a systemd timer; optionally reports to a JABS 
 - `app/config.py`: pydantic models for `config/config.yaml` and `config/jobs/*.yaml` (`pairs`, `rsync` options); `settings.py` holds paths and env access, read at call time.
 - `app/runner.py` runs one job; `app/tick.py` is the periodic work (isolated tasks); `app/state.py` is `data/state.json`; `app/ops.py` holds what the CLI and the console share; `app/mailer.py`, `app/kuma.py`, `app/locking.py`.
 - Systemd units are templates in `deploy/`, rendered by `deploy/install.sh`.
+- Manual runs from the console go through `deploy/agent-run@.service` (instance `<job_id>.<run|dry>`, see `app/rununit.py`), started with `sudo systemctl` so they have the timer's capabilities; the hidden `run-unit` subcommand is its `ExecStart`, and `app/admin/unitfollow.py` follows its journal. Without the template unit the console runs the job as its own child.
 - Config examples are `config/config.example.yaml` and `config/templates/job.yaml`; keep them listing every setting, with comments (`tests/test_config.py` checks).
 
 ## Conventions

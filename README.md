@@ -53,7 +53,7 @@ Every step can also be done on the command line (`.venv/bin/python -m app config
 
 ### What `deploy/install.sh` does
 
-It installs a oneshot service and a timer (`jabs-sync-agent.service` and `.timer`), runs the config check as the service user, and starts the timer. The service is hardened (`ProtectSystem=strict`, `NoNewPrivileges`, private `/tmp`) and may write only to `data/`, each pair's destination and each `backup_dir`, which it reads from your config with `python -m app paths`. **Run the script again after adding a destination or a `backup_dir`.**
+It installs a oneshot service and a timer (`jabs-sync-agent.service` and `.timer`), plus a template unit (`jabs-sync-agent-run@.service`) that runs one job on demand, runs the config check as the service user, and starts the timer. The service is hardened (`ProtectSystem=strict`, `NoNewPrivileges`, private `/tmp`) and may write only to `data/`, each pair's destination and each `backup_dir`, which it reads from your config with `python -m app paths`. **Run the script again after adding a destination or a `backup_dir`.**
 
 | Option | Meaning |
 | --- | --- |
@@ -68,6 +68,18 @@ systemctl status jabs-sync-agent.timer
 journalctl -u jabs-sync-agent -f          # logs
 sudo systemctl start jabs-sync-agent      # run a tick now
 ```
+
+### Running as a dedicated user
+
+To sync other users' home directories, install and run everything as one account, for example `jabs`, and give the service `--read-all`:
+
+```bash
+sudo adduser jabs && sudo usermod -aG sudo,systemd-journal jabs
+sudo -iu jabs                                  # then clone, ./setup.sh and open the admin console as jabs
+sudo deploy/install.sh --user jabs --read-all
+```
+
+The read access is a capability that systemd gives the service (and the run unit), not a permission of the account. A job started by hand from a shell (`python -m app run JOB`) runs with only that account's own permissions and will report "permission denied" for other users' files. The admin console avoids this: when the run unit is installed it starts the job as a service through `sudo systemctl`, which asks for the password of the account running the console (`sudo` group membership is needed). Membership of `systemd-journal` lets the console show the run's output. `--read-all` is read access only: writing into another user's files, or keeping owners (`preserve_owner`), needs `--user root`.
 
 ## Configuration
 
@@ -166,7 +178,7 @@ Run as `.venv/bin/python -m app <command>`.
 | 5 Service | State of the service and timer; start (runs a tick now), stop, enable or disable the timer, reinstall the units with the options already in use (all through `sudo`), follow the journal |
 | 6 Docs | Read the install's Markdown files; links between documents work and `b` goes back |
 
-A run started from the console is the same `python -m app run JOB` the timer starts, so it takes the same job lock (a job that is already running is refused), reports to the dashboard and emails on failure. A dry run is still reported to the dashboard, marked `[DRY RUN]`. Closing the console stops a run it started.
+A run started from the console is the same job run the timer starts, so it takes the same job lock (a job that is already running is refused), reports to the dashboard and emails on failure. A dry run is still reported to the dashboard, marked `[DRY RUN]`. When the run unit is installed (`deploy/install.sh`), the console starts the run as a service with `sudo systemctl start`, so it has the same privileges as the timer (including `--read-all`); the window then shows the run's journal, and Stop asks systemd to stop it (an interrupt, so the run ends as stopped). That run belongs to systemd, so closing the console does not stop it; the Jobs tab's Stop (`stop JOB`) still ends it gracefully. Without the run unit, a run is a child of the console with this account's own permissions, and closing the console stops it.
 
 Run it as the user that owns the install; it refuses to start as root when the install belongs to someone else, because root-owned state files would stop the service from writing its own data. Units are found by their working directory; if that fails, pass `--unit jabs-sync-agent`. Administrative actions are recorded in the journal as `jabs-admin`. It needs the `textual` package, installed by `./setup.sh`.
 
@@ -212,6 +224,7 @@ Set `ENV_MODE=development` in `.env` for DEBUG level.
 | --- | --- |
 | `could not start: Could not acquire lock` | Another run of the same job is still going (a manual `run` or the previous tick) |
 | `Source directory not accessible` | A mount dropped, or the path in the job is wrong |
+| `permission denied` on other users' files from a run started in a shell | Only the service and the run unit have `--read-all`. Run it from the admin console, or `sudo systemctl start jabs-sync-agent-run@JOB_ID.run` (`.dry` for a dry run) and read it with `journalctl -u 'jabs-sync-agent-run@*' -f` |
 | `Destination has only N GiB free` | `min_free_bytes` is set and the destination is nearly full |
 | `Source is empty and delete is on` | The source mount is missing (or really empty: set `refuse_empty_source: false`) |
 | `could not connect to the rsync daemon` | Wrong host or port, the daemon is not running, or Tailscale is down on this machine; try `remotes` |

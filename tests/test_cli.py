@@ -1,3 +1,5 @@
+import os
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -9,7 +11,7 @@ from app import __main__ as cli
 from app import ops, runner, state
 from app.config import ConfigError
 
-from .conftest import requires_rsync, write_config, write_job, jid
+from .conftest import REPO_ROOT, requires_rsync, write_config, write_job, jid
 from .test_runner import put
 
 JOB = ('job_name: "{name}"\npairs:\n  - source: {src}\n    destination: {dst}\n'
@@ -68,6 +70,18 @@ class TestRunAndVerify:
         assert run("run", "media", "--dry-run") == 0
         assert not (media / "dst").exists()
 
+    def test_run_unit_runs_the_job_named_in_the_instance(self, media):
+        put(media / "src", {"a.txt": "a"})
+        assert run("run-unit", f"{jid('media')}.dry") == 0
+        assert not (media / "dst").exists()
+        assert run("run-unit", f"{jid('media')}.run") == 0
+        assert (media / "dst" / "a.txt").read_text() == "a"
+
+    def test_run_unit_refuses_a_malformed_instance(self, media, capsys):
+        assert run("run-unit", "media.run") == 2
+        assert "not a run unit instance name" in capsys.readouterr().err
+        assert not (media / "dst").exists()
+
     def test_an_unknown_job_is_a_clean_error(self, media, capsys):
         assert run("run", "nope") == 1
         assert "not found" in capsys.readouterr().err
@@ -91,6 +105,43 @@ class TestRunAndVerify:
         capsys.readouterr()
         assert run("verify", "media", "--deep") == 0
         assert "deep" in capsys.readouterr().out
+
+
+class TestInstallScript:
+    @pytest.fixture
+    def render(self, tmp_path):
+        root = tmp_path / "agent"
+        (root / "config" / "jobs").mkdir(parents=True)
+        shutil.copytree(REPO_ROOT / "deploy", root / "deploy")
+        (root / "app").symlink_to(REPO_ROOT / "app")
+        (root / ".venv").symlink_to(Path(sys.prefix))  # python finds its site-packages through pyvenv.cfg
+        (root / "config" / "config.yaml").write_text("")
+
+        def run_install(*args):
+            out = root / "out"
+            result = subprocess.run(
+                [str(root / "deploy" / "install.sh"), *args, "--render-only", str(out)], capture_output=True, text=True,
+                env={**os.environ, "HOME": str(root)}, check=False)
+            return result, out
+
+        run_install.root = root
+        return run_install
+
+    def test_the_run_unit_is_a_template_that_runs_one_job(self, render):
+        result, out = render("--user", "jim", "--name", "sync-test")
+        assert result.returncode == 0, result.stderr
+        run_unit = (out / "sync-test-run@.service").read_text()
+        assert f"ExecStart={render.root}/.venv/bin/python -m app run-unit %i" in run_unit
+        assert "User=jim" in run_unit and "Type=oneshot" in run_unit and "KillSignal=SIGINT" in run_unit
+        assert "ProtectSystem=strict" in run_unit and "NoNewPrivileges=yes" in run_unit
+        assert "@NAME@" not in run_unit and "@USER@" not in run_unit and "@CAPS@" not in run_unit
+        assert "CAP_DAC_READ_SEARCH" not in run_unit
+
+    def test_read_all_gives_the_run_unit_the_capability_too(self, render):
+        result, out = render("--user", "jim", "--read-all")
+        for name in ("jabs-sync-agent.service", "jabs-sync-agent-run@.service"):
+            text = (out / name).read_text()
+            assert "AmbientCapabilities=CAP_DAC_READ_SEARCH" in text and "CapabilityBoundingSet=CAP_DAC_READ_SEARCH" in text
 
 
 class TestOtherCommands:
