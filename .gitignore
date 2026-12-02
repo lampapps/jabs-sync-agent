@@ -3,9 +3,10 @@ venv/
 __pycache__/
 *.pyc
 .env
-.nas2.rsync.secret
-nas2.rsync.secret
+secrets/
+*.secret
 config/config.yaml
+config/common_exclude.yaml
 config/jobs/*.yaml
 !config/templates/
 data/

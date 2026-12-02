@@ -6,9 +6,24 @@ from typing import Optional
 
 import yaml
 
-from .. import config, settings
+from .. import config, passwords, settings
 
 EXAMPLE_NAME = "config.example.yaml"
+
+
+def _secret_entries() -> list:
+    """One entry per remote that reads a password file; none while config.yaml cannot be loaded."""
+    try:
+        cfg = config.load_config()
+    except config.ConfigError:
+        return []
+    entries = []
+    for item in passwords.remote_files(cfg):
+        path = Path(item["path"])
+        label = f"secrets/{path.name}" if item["default"] else str(path)
+        entries.append({"key": f"secret:{item['name']}", "label": label, "path": path, "kind": "secret",
+                        "note": f"password of remote '{item['name']}': only the rsync module's password, on one line"})
+    return entries
 
 
 def managed_files() -> list:
@@ -24,7 +39,7 @@ def managed_files() -> list:
     for path in config.job_files():
         files.append({"key": f"job:{path.name}", "label": f"jobs/{path.name}", "path": path, "kind": "job",
                       "note": "one sync job: source and destination pairs, schedules and per-job overrides"})
-    return files
+    return files + _secret_entries()
 
 
 def mode_text(path: Path) -> str:
@@ -54,6 +69,14 @@ def check_file(entry: dict) -> dict:
             job = config.load_job(path, config.load_config())
             crons = ", ".join(job.enabled_crons()) or "no schedule enabled"
             message = f"valid ({len(job.pairs)} pair(s); {crons})"
+        elif entry["kind"] == "secret":
+            # Only warnings: an empty or open file fails the sync that needs it, but must not trap the editor.
+            found = passwords.problem(str(path))
+            if found:
+                return {"state": "warn", "message": f"{path} {found}"}
+            if passwords.extra_lines(str(path)):
+                return {"state": "warn", "message": f"{path} has more than one line; rsync reads only the first"}
+            message = "present"
         else:
             message = "present"
     except config.ConfigError as exc:

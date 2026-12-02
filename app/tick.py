@@ -1,10 +1,10 @@
-"""Periodic work, run by the systemd timer (`python -m app tick`): heartbeat and due jobs."""
+"""Periodic work, run by the systemd timer (`python -m app tick`): heartbeat, due jobs and the update check."""
 
 import logging
 from datetime import datetime
 from typing import Optional
 
-from . import config, dashboard, runner, schedule, state
+from . import config, dashboard, runner, schedule, state, update
 from .config import Config
 from .dashboard import Client
 from .rsync import StopRequest
@@ -42,9 +42,12 @@ class Tick:
                 except Exception:  # pylint: disable=broad-except  # one failing job must not stop the next one
                     logger.exception("Job '%s' crashed", job.name)
 
+    def check_update(self) -> None:
+        update.run_check_if_due(self.cfg.update.check)
 
-# Heartbeat first so a long sync does not keep the dashboard waiting.
-TASKS = [("heartbeat", Tick.heartbeat), ("due jobs", Tick.run_due_jobs)]
+
+# Heartbeat first so a long sync does not keep the dashboard waiting; the update check last.
+TASKS = [("heartbeat", Tick.heartbeat), ("due jobs", Tick.run_due_jobs), ("update check", Tick.check_update)]
 
 
 def run_once(cfg: Config, client: Client, now: Optional[datetime] = None) -> None:

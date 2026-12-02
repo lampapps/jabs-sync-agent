@@ -1,13 +1,21 @@
 """Editing a file in the system editor with validation, revert and follow-up, shared by the Jobs and Files tabs."""
 
 import asyncio
+import os
 from pathlib import Path
 from typing import Optional
 
-from .. import config, ops
+from .. import config, ops, passwords
 from .checks import check_file, managed_files, revert, snapshot, starter_text
 from .editor import EditorError
 from .logs import audit
+
+
+def _load_config() -> Optional[config.Config]:
+    try:
+        return config.load_config()
+    except config.ConfigError:
+        return None
 
 
 def _writable_paths() -> Optional[list]:
@@ -43,6 +51,29 @@ async def offer_reinstall_if_paths_changed(app, paths_before: Optional[list]) ->
         await app.reinstall_units()
 
 
+async def offer_password_files(app) -> None:
+    """After config.yaml changes, offer to create the empty password file of each remote that lacks one."""
+    cfg = await asyncio.to_thread(_load_config)
+    if cfg is None:
+        return
+    missing = [e for e in passwords.remote_files(cfg) if e["default"] and not Path(e["path"]).exists()]
+    if not missing:
+        return
+    ok, _ = await app.confirm(
+        "Password files for remotes",
+        "These remotes read their password from a file that does not exist yet:\n\n"
+        + "\n".join(f"  {e['name']}: {e['path']}" for e in missing)
+        + "\n\nCreate them (empty, chmod 600) and open the first to enter the password?", confirm="Create and edit")
+    if not ok:
+        return
+    created = await asyncio.to_thread(passwords.ensure_files, cfg)
+    for path in created:
+        audit("password file created", file=path.name)
+    entry = entry_for_path(created[0]) if created else None
+    if entry is not None:
+        await edit_entry(app, entry)
+
+
 async def edit_entry(app, entry: dict) -> bool:
     """Open `entry` in the editor and check it afterwards (edit again, revert or keep when invalid).
 
@@ -53,7 +84,11 @@ async def edit_entry(app, entry: dict) -> bool:
     before = snapshot(path)
     paths_before = await asyncio.to_thread(_writable_paths)
     created = False
-    if before is None:
+    if before is None and entry["kind"] == "secret":
+        path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        os.close(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600))  # never readable by others, even briefly
+        created = True
+    elif before is None:
         starter = starter_text(entry)
         path.parent.mkdir(parents=True, exist_ok=True)
         if starter is not None:
@@ -83,11 +118,15 @@ async def edit_entry(app, entry: dict) -> bool:
         return False
     if entry["kind"] == "env" and before is None and path.exists():
         path.chmod(0o600)
+    if entry["kind"] == "secret" and path.exists():
+        path.chmod(0o600)  # editors may recreate the file with the default mode
     if snapshot(path) == before:
         return False
     audit("file edited", file=entry["label"])
     app.notify(f"{entry['label']} saved; it applies at the next run")
     await offer_reinstall_if_paths_changed(app, paths_before)
+    if entry["kind"] == "config":
+        await offer_password_files(app)
     return True
 
 

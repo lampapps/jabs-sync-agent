@@ -9,7 +9,7 @@ import time
 import uuid
 from typing import Iterator, Optional
 
-from . import kuma, locking, mailer, rsync, schedule, settings, state
+from . import kuma, locking, mailer, passwords, rsync, schedule, settings, state
 from .config import Config, Job, Pair
 from .dashboard import Client
 from .rsync import RsyncError, StopRequest
@@ -115,8 +115,9 @@ def _check_password_file(cfg: Config, remote_name: str) -> Optional[str]:
     remote = cfg.remotes.get(remote_name)
     if remote is None:
         return f"Remote '{remote_name}' is not defined in config.yaml"
-    if remote.password_file and not os.path.isfile(remote.password_file):
-        return f"Password file for remote '{remote_name}' not found: {remote.password_file}"
+    problem = passwords.problem(remote.password_file) if remote.password_file else None
+    if problem:
+        return f"Password file for remote '{remote_name}' {problem}: {remote.password_file}"
     return None
 
 

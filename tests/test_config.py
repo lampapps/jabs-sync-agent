@@ -1,13 +1,14 @@
 import re
+import shutil
 from pathlib import Path
 
 import pytest
 import yaml
 
-from app import config
+from app import config, ops, settings
 from app.config import ConfigError
 
-from .conftest import write_config, write_job, jid
+from .conftest import REPO_ROOT, write_config, write_job, jid
 
 
 def pairs_job(*pairs: str, extra: str = "") -> str:
@@ -190,7 +191,7 @@ class TestTemplates:
     ROOT = Path(__file__).resolve().parent.parent
 
     def text(self) -> str:
-        return (self.ROOT / "config" / "templates" / "job.yaml").read_text(encoding="utf-8")
+        return (self.ROOT / "config" / "templates" / "full.yaml").read_text(encoding="utf-8")
 
     def uncommented(self, key: str) -> dict:
         """The commented-out `key:` block of the template, uncommented and parsed."""
@@ -236,3 +237,57 @@ class TestTemplates:
         for key in ("rsync", "exclude"):
             merged.update(self.uncommented(key))
         config.JobFile.model_validate({"pairs": [{"source": "/a", "destination": "/b"}], **merged})
+
+
+SHIPPED_TEMPLATES = sorted((REPO_ROOT / "config" / "templates").glob("*.yaml"))
+
+
+class TestEveryTemplate:
+    """What `new_job` and the console's template picker rely on, for every file shipped in config/templates."""
+
+    def test_full_and_minimal_are_shipped(self):
+        assert {path.stem for path in SHIPPED_TEMPLATES} >= {"full", "minimal"}
+
+    @pytest.mark.parametrize("path", SHIPPED_TEMPLATES, ids=lambda path: path.stem)
+    def test_a_template_becomes_a_valid_job_with_its_schedules_off(self, path, home):
+        text = path.read_text(encoding="utf-8")
+        assert config.NIL_JOB_ID in text and 'job_name: "example"' in text
+        assert re.search(r"^# Template: \S", text, re.M), "add a '# Template: description' line"
+        shutil.copytree(path.parent, home / "config" / "templates")
+        write_config(home)
+        created = ops.new_job("fresh", path.stem)
+        job = config.load_job(created, config.load_config())
+        assert job.name == "fresh" and job.pairs and not job.enabled_crons()
+        assert config.NIL_JOB_ID not in created.read_text()
+
+    def test_the_minimal_template_sets_only_what_a_job_needs(self):
+        data = yaml.safe_load((REPO_ROOT / "config" / "templates" / "minimal.yaml").read_text(encoding="utf-8"))
+        assert set(data) == {"job_id", "job_name", "pairs", "schedules"}
+
+
+class TestUpdateKey:
+    def test_on_by_default_and_can_be_turned_off(self, home):
+        write_config(home)
+        assert config.load_config().update.check is True
+        write_config(home, "update: {check: false}\n")
+        assert config.load_config().update.check is False
+
+    def test_the_example_config_documents_it(self):
+        data = yaml.safe_load((REPO_ROOT / "config" / "config.example.yaml").read_text(encoding="utf-8"))
+        assert data["update"] == {"check": True}
+
+
+class TestRemotePasswordFile:
+    REMOTE = "remotes:\n  nas2:\n    host: h\n    module: m\n    user: jabs\n"
+
+    def test_a_remote_with_a_user_defaults_to_its_file_in_the_secrets_directory(self, home):
+        write_config(home, self.REMOTE)
+        assert config.load_config().remotes["nas2"].password_file == str(settings.SECRETS_DIR / "nas2.secret")
+
+    def test_an_explicit_path_is_kept(self, home):
+        write_config(home, self.REMOTE + "    password_file: /elsewhere/nas2.secret\n")
+        assert config.load_config().remotes["nas2"].password_file == "/elsewhere/nas2.secret"
+
+    def test_a_remote_without_a_user_needs_no_password_file(self, home):
+        write_config(home, "remotes:\n  open:\n    host: h\n    module: m\n")
+        assert config.load_config().remotes["open"].password_file == ""

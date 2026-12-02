@@ -1,6 +1,7 @@
 """Console tests drive the real Textual app headlessly. Dialogs are filled in and buttons pressed like a user would."""
 
 import asyncio
+import getpass
 import os
 import subprocess
 import sys
@@ -11,7 +12,7 @@ import pytest
 from textual.css.query import NoMatches
 from textual.widgets import Button, DataTable, OptionList, RichLog, Static, TabbedContent
 
-from app import config, locking, ops, runner, settings, state
+from app import config, locking, ops, passwords, runner, settings, state, update
 from app.admin import app as admin_app, runscreen, service
 from app.admin.app import AdminApp
 from app.admin.editor import EditorError
@@ -27,6 +28,7 @@ from .conftest import write_config, write_job, jid
 JOB = ('job_name: "{name}"\npairs:\n  - source: /data/{name}/in\n    destination: /data/{name}/out\n'
        'schedules:\n  - cron: "0 3 * * *"\n    enabled: true\n')
 TEMPLATE = 'job_id: "00000000-0000-4000-8000-000000000000"\njob_name: "example"\npairs:\n  - source: /p\n    destination: /q\n'
+REMOTE = "remotes:\n  nas2:\n    host: 127.0.0.1\n    module: m\n    user: jabs\n"
 
 
 def drive(scenario, size=(130, 45)):
@@ -361,10 +363,27 @@ class TestJobs:
             holder.kill()
             holder.wait()
 
-    def test_new_job_creates_the_file_from_the_template_and_opens_the_editor(self, two_jobs, monkeypatch):
-        template = settings.CONFIG_DIR / "templates"
-        template.mkdir()
-        (template / "job.yaml").write_text(TEMPLATE)
+    @staticmethod
+    def write_templates(**sources):
+        """Write config/templates/NAME.yaml for each keyword; a value is the pair's source."""
+        folder = settings.CONFIG_DIR / "templates"
+        folder.mkdir(exist_ok=True)
+        for name, source in sources.items():
+            (folder / f"{name}.yaml").write_text(
+                f'# Template: The {name} one\njob_id: "00000000-0000-4000-8000-000000000000"\njob_name: "example"\n'
+                f'pairs:\n  - source: {source}\n    destination: /q\n')
+
+    @staticmethod
+    async def choose_template(pilot, app, name):
+        await wait_dialog(pilot, app, "New job: choose a template")
+        options = app.screen.query_one("#options", OptionList)
+        labels = [str(options.get_option_at_index(i).prompt) for i in range(options.option_count)]
+        options.highlighted = next(i for i, label in enumerate(labels) if label.startswith(f"{name}:"))
+        options.action_select()
+        return labels
+
+    def test_new_job_offers_the_templates_then_creates_the_file_and_opens_the_editor(self, two_jobs, monkeypatch):
+        self.write_templates(full="/from-full", minimal="/from-minimal")
         opened = []
 
         async def run_editor(self, path):
@@ -372,20 +391,69 @@ class TestJobs:
             return 0
 
         monkeypatch.setattr(AdminApp, "run_editor", run_editor)
+        listed = []
 
         async def scenario(app, pilot):
             await wait_for(pilot, lambda: table_rows(app, "jobs-table"))
             pane_button(app, JobsPane, "new").press()
+            listed.extend(await self.choose_template(pilot, app, "minimal"))
             await wait_dialog(pilot, app, "New job")
+            assert "'minimal' template" in dialog_text(app)
             fill(app, name="gamma")
             await press(pilot, app, "save")
             await wait_for(pilot, lambda: opened)
             await wait_for(pilot, lambda: len(table_rows(app, "jobs-table")) == 3)
 
         drive(scenario)
+        assert listed == ["full: The full one", "minimal: The minimal one"]
         text = (settings.JOBS_DIR / "gamma.yaml").read_text()
         assert 'job_name: "gamma"' in text and "00000000-0000" not in text and "job_id:" in text
+        assert "/from-minimal" in text and "/from-full" not in text
         assert opened == [settings.JOBS_DIR / "gamma.yaml"]
+
+    def test_the_picker_is_shown_even_with_a_single_template(self, two_jobs):
+        self.write_templates(full="/from-full")
+
+        async def scenario(app, pilot):
+            await wait_for(pilot, lambda: table_rows(app, "jobs-table"))
+            pane_button(app, JobsPane, "new").press()
+            assert await self.choose_template(pilot, app, "full") == ["full: The full one"]
+            await wait_dialog(pilot, app, "New job")
+
+        drive(scenario)
+
+    def test_cancelling_the_picker_creates_nothing(self, two_jobs):
+        self.write_templates(full="/p", minimal="/p")
+
+        async def scenario(app, pilot):
+            await wait_for(pilot, lambda: table_rows(app, "jobs-table"))
+            pane_button(app, JobsPane, "new").press()
+            await wait_dialog(pilot, app, "New job: choose a template")
+            await press(pilot, app, "cancel")
+            await pilot.pause(0.2)
+            assert dialog_title(app) is None
+
+        drive(scenario)
+        assert sorted(p.name for p in settings.JOBS_DIR.glob("*.yaml")) == ["alpha.yaml", "beta.yaml"]
+
+    def test_new_job_without_templates_says_so(self, two_jobs):
+        async def scenario(app, pilot):
+            await wait_for(pilot, lambda: table_rows(app, "jobs-table"))
+            pane_button(app, JobsPane, "new").press()
+            await wait_dialog(pilot, app, "Error")
+            assert "no templates" in dialog_text(app)
+
+        drive(scenario)
+
+    def test_a_fresh_install_has_no_jobs_and_points_at_the_templates(self, home):
+        write_config(home, "")
+
+        async def scenario(app, pilot):
+            await wait_for(pilot, lambda: "No jobs yet" in str(app.query_one("#jobs-note", Static).render()))
+            assert table_rows(app, "jobs-table") == []
+            assert "from a template" in str(app.query_one("#jobs-note", Static).render())
+
+        drive(scenario)
 
     def test_add_missing_ids_gives_old_job_files_an_id(self, home):
         write_config(home, "")
@@ -404,12 +472,12 @@ class TestJobs:
 
     @pytest.mark.parametrize("name,message", [("bad name", "letters"), ("alpha", "already exists")])
     def test_new_job_rejects_bad_or_duplicate_names(self, two_jobs, name, message):
-        (settings.CONFIG_DIR / "templates").mkdir()
-        (settings.CONFIG_DIR / "templates" / "job.yaml").write_text(TEMPLATE)
+        self.write_templates(full="/p")
 
         async def scenario(app, pilot):
             await wait_for(pilot, lambda: table_rows(app, "jobs-table"))
             pane_button(app, JobsPane, "new").press()
+            await self.choose_template(pilot, app, "full")
             await wait_dialog(pilot, app, "New job")
             fill(app, name=name)
             await press(pilot, app, "save")
@@ -560,6 +628,87 @@ class TestFiles:
             assert {r[0]: r[1] for r in table_rows(app, "files-table")}[".env"] == "WARNING"
 
         drive(scenario)
+
+    def test_a_remote_s_password_file_is_listed_and_checked(self, two_jobs):
+        write_config(two_jobs, REMOTE)
+        path = settings.SECRETS_DIR / "nas2.secret"
+
+        async def scenario(app, pilot):
+            await open_tab(pilot, "3")
+            await wait_for(pilot, lambda: len(table_rows(app, "files-table")) == 6)
+            assert {r[0]: r[1] for r in table_rows(app, "files-table")}["secrets/nas2.secret"] == "missing"
+            passwords.ensure_files(config.load_config())
+            app.query_one(FilesPane).action_validate()
+            await wait_dialog(pilot, app, "Validation")
+            assert "is empty" in dialog_text(app)
+            await press(pilot, app, "close")
+            path.write_text("pw\n")
+            await app.query_one(FilesPane).reload()
+            assert {r[0]: r[1] for r in table_rows(app, "files-table")}["secrets/nas2.secret"] == "OK"
+
+        drive(scenario)
+
+    def test_create_password_files_makes_them_private_and_lists_what_is_left(self, two_jobs):
+        write_config(two_jobs, REMOTE)
+
+        async def scenario(app, pilot):
+            await open_tab(pilot, "3")
+            await wait_for(pilot, lambda: table_rows(app, "files-table"))
+            app.query_one(FilesPane).query_one("#secrets", Button).press()
+            await wait_dialog(pilot, app, "Password files")
+            assert "Created 1" in dialog_text(app) and "nas2" in dialog_text(app)
+
+        drive(scenario)
+        path = settings.SECRETS_DIR / "nas2.secret"
+        assert path.read_text() == "" and oct(path.stat().st_mode & 0o777) == "0o600"
+
+    def test_editing_a_missing_password_file_creates_it_private_and_keeps_it_private(self, two_jobs, editor):
+        write_config(two_jobs, REMOTE)
+        editor.script = ["pw\n"]
+
+        async def scenario(app, pilot):
+            await open_tab(pilot, "3")
+            await wait_for(pilot, lambda: len(table_rows(app, "files-table")) == 6)
+            app.query_one("#files-table", DataTable).move_cursor(row=5)
+            app.query_one(FilesPane).query_one("#edit", Button).press()
+            await wait_for(pilot, lambda: editor.launches)
+            await pilot.pause(0.3)
+
+        drive(scenario)
+        path = settings.SECRETS_DIR / "nas2.secret"
+        assert editor.launches == [path] and path.read_text() == "pw\n"
+        assert oct(path.stat().st_mode & 0o777) == "0o600" and oct(settings.SECRETS_DIR.stat().st_mode & 0o777) == "0o700"
+
+    def test_adding_a_remote_offers_to_create_and_fill_its_password_file(self, two_jobs, editor):
+        editor.script = [REMOTE, "pw\n"]
+
+        async def scenario(app, pilot):
+            await open_tab(pilot, "3")
+            await wait_for(pilot, lambda: table_rows(app, "files-table"))
+            app.query_one(FilesPane).query_one("#edit", Button).press()
+            await wait_dialog(pilot, app, "Password files for remotes")
+            assert "nas2" in dialog_text(app)
+            await press(pilot, app, "ok")
+            await wait_for(pilot, lambda: len(editor.launches) == 2)
+            await pilot.pause(0.3)
+
+        drive(scenario)
+        path = settings.SECRETS_DIR / "nas2.secret"
+        assert editor.launches == [settings.CONFIG_PATH, path] and path.read_text() == "pw\n"
+
+    def test_declining_leaves_no_password_file(self, two_jobs, editor):
+        editor.script = [REMOTE]
+
+        async def scenario(app, pilot):
+            await open_tab(pilot, "3")
+            await wait_for(pilot, lambda: table_rows(app, "files-table"))
+            app.query_one(FilesPane).query_one("#edit", Button).press()
+            await wait_dialog(pilot, app, "Password files for remotes")
+            await press(pilot, app, "cancel")
+            await pilot.pause(0.3)
+
+        drive(scenario)
+        assert not (settings.SECRETS_DIR / "nas2.secret").exists() and len(editor.launches) == 1
 
     def test_an_invalid_edit_can_be_reverted_kept_or_fixed(self, two_jobs, editor):
         before = settings.CONFIG_PATH.read_text()
@@ -946,6 +1095,120 @@ class TestService:
         async def scenario(app, pilot):
             await open_tab(pilot, "5")
             await wait_for(pilot, lambda: "--unit" in str(app.query_one("#service-note", Static).render()))
+
+        drive(scenario)
+
+    def test_without_units_the_install_button_does_a_first_install(self, home, units, monkeypatch):
+        monkeypatch.setattr(service, "detect_base", lambda override=None: None)
+        monkeypatch.setattr(service, "installed_options", lambda base: pytest.fail("nothing is installed yet"))
+
+        async def scenario(app, pilot):
+            await open_tab(pilot, "5")
+            await wait_for(pilot, lambda: "Press i to install" in str(app.query_one("#service-note", Static).render()))
+            pane_button(app, ServicePane, "install").press()
+            await wait_dialog(pilot, app, "Install jabs-sync-agent")
+            assert app.screen.query_one("#f-user").value == getpass.getuser()
+            assert app.screen.query_one("#f-read_all").value is False
+            await press(pilot, app, "save")
+            await wait_dialog(pilot, app, "Install the units")
+
+        drive(scenario)
+        assert units == [("install", "jabs-sync-agent", getpass.getuser(), False)]
+
+
+class TestUpdate:
+    INFO = {"version": "0.1.0", "commit": "abc123", "tag": "v0.1.0", "branch": "", "dirty": False, "latest": "v0.2.0",
+            "available": True}
+
+    @pytest.fixture
+    def installs(self, monkeypatch):
+        calls = []
+        monkeypatch.setattr(service, "available", lambda: True)
+        monkeypatch.setattr(service, "detect_base", lambda override=None: "jabs-sync-agent")
+        monkeypatch.setattr(service, "unit_status", lambda unit: {
+            "active": "active", "enabled": "enabled", "since": "-", "next": "-", "last": "-"})
+        monkeypatch.setattr(service, "installed_options", lambda base: {"user": "jim", "read_all": True})
+
+        async def run_install(self, base, user, read_all):
+            calls.append((base, user, read_all))
+            return 0
+
+        monkeypatch.setattr(AdminApp, "run_install", run_install)
+        return calls
+
+    def test_updating_runs_the_command_and_offers_to_reinstall_the_units(self, home, installs, child, monkeypatch):
+        monkeypatch.setattr(update, "check", lambda: dict(self.INFO))
+        monkeypatch.setattr(update, "deploy_changed", lambda old, new="HEAD": old == "abc123")
+
+        async def scenario(app, pilot):
+            await open_tab(pilot, "5")
+            await wait_for(pilot, lambda: table_rows(app, "units"))
+            pane_button(app, ServicePane, "update").press()
+            await wait_dialog(pilot, app, "Update")
+            assert "v0.2.0" in dialog_text(app)
+            await press(pilot, app, "ok")
+            await wait_for(pilot, lambda: "ARGS" in run_output(app))
+            await wait_for(pilot, lambda: not app.screen.query_one("#close", Button).disabled)
+            await press(pilot, app, "close")
+            await wait_dialog(pilot, app, "Reinstall the units")
+            await press(pilot, app, "ok")
+            await wait_dialog(pilot, app, "Reinstall jabs-sync-agent")
+            await press(pilot, app, "save")
+            await wait_for(pilot, lambda: installs == [("jabs-sync-agent", "jim", True)])
+
+        drive(scenario)
+        assert child == [["update", "--yes", "--no-units"]]
+
+    def test_up_to_date_says_so_and_runs_nothing(self, home, installs, child, monkeypatch):
+        monkeypatch.setattr(update, "check", lambda: {**self.INFO, "latest": "v0.1.0", "available": False})
+
+        async def scenario(app, pilot):
+            await open_tab(pilot, "5")
+            await wait_for(pilot, lambda: table_rows(app, "units"))
+            pane_button(app, ServicePane, "update").press()
+            await wait_dialog(pilot, app, "Update")
+            assert "Up to date" in dialog_text(app)
+
+        drive(scenario)
+        assert child == [] and installs == []
+
+    def test_declining_runs_nothing(self, home, installs, child, monkeypatch):
+        monkeypatch.setattr(update, "check", lambda: dict(self.INFO))
+
+        async def scenario(app, pilot):
+            await open_tab(pilot, "5")
+            await wait_for(pilot, lambda: table_rows(app, "units"))
+            pane_button(app, ServicePane, "update").press()
+            await wait_dialog(pilot, app, "Update")
+            await press(pilot, app, "cancel")
+            await pilot.pause(0.2)
+
+        drive(scenario)
+        assert child == []
+
+    def test_a_failing_check_is_shown(self, home, installs, child, monkeypatch):
+        def broken():
+            raise update.UpdateError("git ls-remote failed: offline")
+
+        monkeypatch.setattr(update, "check", broken)
+
+        async def scenario(app, pilot):
+            await open_tab(pilot, "5")
+            await wait_for(pilot, lambda: table_rows(app, "units"))
+            pane_button(app, ServicePane, "update").press()
+            await wait_dialog(pilot, app, "Error")
+            assert "offline" in dialog_text(app)
+
+        drive(scenario)
+        assert child == []
+
+    def test_a_known_newer_release_is_shown_in_the_note(self, home, installs, monkeypatch):
+        monkeypatch.setattr(update, "known_latest", lambda: "v0.2.0")
+
+        async def scenario(app, pilot):
+            await open_tab(pilot, "5")
+            await wait_for(pilot, lambda: "newer release is available: v0.2.0" in str(
+                app.query_one("#service-note", Static).render()))
 
         drive(scenario)
 

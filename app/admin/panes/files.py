@@ -13,6 +13,8 @@ from textual.widgets import Button, DataTable, Static
 from .. import editing
 from ..app import Pane
 from ..checks import check_file, managed_files, mode_text
+from ..logs import audit
+from ... import config, passwords
 
 STATE_TEXT = {"ok": "OK", "warn": "WARNING", "error": "INVALID", "missing": "missing"}
 
@@ -20,8 +22,9 @@ STATE_TEXT = {"ok": "OK", "warn": "WARNING", "error": "INVALID", "missing": "mis
 class FilesPane(Pane):
     TAB_ID = "files"
     TAB_TITLE = "3 Files"
-    ACTIONS = {"files.validate": "do_validate", "files.edit": "do_edit"}
-    BINDINGS = [Binding("e", "edit", "Edit in editor"), Binding("v", "validate", "Validate all")]
+    ACTIONS = {"files.validate": "do_validate", "files.edit": "do_edit", "files.secrets": "do_secrets"}
+    BINDINGS = [Binding("e", "edit", "Edit in editor"), Binding("v", "validate", "Validate all"),
+                Binding("c", "secrets", "Create password files")]
 
     def __init__(self) -> None:
         super().__init__()
@@ -36,6 +39,7 @@ class FilesPane(Pane):
         with Horizontal(classes="buttons"):
             yield Button("Edit", id="edit", variant="primary")
             yield Button("Validate all", id="validate")
+            yield Button("Create password files", id="secrets")
 
     def on_mount(self) -> None:
         self.query_one(DataTable).add_columns("File", "State", "Mode", "Modified")
@@ -92,18 +96,36 @@ class FilesPane(Pane):
         await editing.edit_entry(self.admin, entry)
         await self.reload()
 
+    async def do_secrets(self) -> None:
+        cfg = await asyncio.to_thread(config.load_config)
+        await asyncio.to_thread(passwords.ensure_directory)
+        created = await asyncio.to_thread(passwords.ensure_files, cfg)
+        for path in created:
+            audit("password file created", file=path.name)
+        entries = passwords.remote_files(cfg)
+        todo = [e for e in entries if passwords.problem(e["path"])]
+        await self.reload()
+        if not entries:
+            body = "No remote in config.yaml reads a password file."
+        else:
+            body = (f"Created {len(created)} empty file(s) (chmod 600).\n\n" if created else "") + (
+                "Still to do (select the file and press e):\n" + "\n".join(
+                    f"  {e['name']}: {e['path']} {passwords.problem(e['path'])}" for e in todo)
+                if todo else "Every remote has a usable password file.")
+        await self.admin.show("Password files", body)
+
     def action_edit(self) -> None:
         self.admin.spawn(self.do_edit)
+
+    def action_secrets(self) -> None:
+        self.admin.spawn(self.do_secrets)
 
     def action_validate(self) -> None:
         self.admin.spawn(self.do_validate)
 
     @on(Button.Pressed)
     def _button(self, event: Button.Pressed) -> None:
-        if event.button.id == "edit":
-            self.action_edit()
-        else:
-            self.action_validate()
+        {"edit": self.action_edit, "secrets": self.action_secrets}.get(event.button.id, self.action_validate)()
 
     @on(DataTable.RowSelected)
     def _row_selected(self) -> None:

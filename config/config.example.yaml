@@ -97,13 +97,16 @@ rsync:
 # job's source or destination (the path is inside the module). One side of a
 # pair must be local; rsync cannot copy between two remotes. The password is
 # read from a file only the agent can read (chmod 600) holding just the
-# password, never from this file or the command line.
+# password, never from this file or the command line. A remote with a `user`
+# and no `password_file` reads secrets/<remote name>.secret in the install
+# directory (the Files tab creates it); set `password_file` to an absolute path
+# to keep it elsewhere.
 # remotes:
 #   nas2:
 #     host: "nas2.tailnet.ts.net"     # a Tailscale name or IP
 #     module: "backup"                # the module name in the daemon's rsyncd.conf
 #     user: "jabs"
-#     password_file: "/path/to/.config/jabs/nas2.secret"
+#     # password_file: "/path/to/nas2.secret"   # default: secrets/nas2.secret
 #     port: 873
 
 # --- Email (immediate failure and completion alerts; the dashboard only sends a
@@ -119,3 +122,9 @@ email:
     backup_complete:
       enabled: false
   from_addr: ""          # blank = the SMTP login name (JABS_SMTP_USERNAME in .env)
+
+# --- Updates ---
+# This install follows release tags (vMAJOR.MINOR.PATCH) of its git repository. `python -m app update` installs
+# the newest one; nothing is ever installed automatically.
+update:
+  check: true   # ask the repository about once a day whether a newer release exists (one git ls-remote call)

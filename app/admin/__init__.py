@@ -20,8 +20,10 @@ COVERAGE = {
     "job adopt": "jobs.adopt",
     "testmail": "diagnostics.testmail",
     "paths": "diagnostics.paths",
+    "secrets": "files.secrets",
     "remotes": "diagnostics.remotes",
     "reset": "diagnostics.reset",
+    "update": "service.update",
 }
 # Subcommands that are not administration tasks.
 NOT_COVERED = {"admin", "run-unit"}

@@ -1,4 +1,5 @@
 import os
+import pwd
 import shutil
 import subprocess
 import sys
@@ -117,15 +118,75 @@ class TestInstallScript:
         (root / ".venv").symlink_to(Path(sys.prefix))  # python finds its site-packages through pyvenv.cfg
         (root / "config" / "config.yaml").write_text("")
 
-        def run_install(*args):
+        def run_install(*args, env=None):
             out = root / "out"
             result = subprocess.run(
                 [str(root / "deploy" / "install.sh"), *args, "--render-only", str(out)], capture_output=True, text=True,
-                env={**os.environ, "HOME": str(root)}, check=False)
+                env={**os.environ, "HOME": str(root), "JABS_UNIT_DIR": str(root / "no-units"), **(env or {})}, check=False)
             return result, out
 
         run_install.root = root
         return run_install
+
+    def installed_unit(self, render, text):
+        units = render.root / "installed-units"
+        units.mkdir()
+        (units / "jabs-sync-agent.service").write_text(text)
+        return {"JABS_UNIT_DIR": str(units)}
+
+    def test_the_default_user_is_the_owner_of_the_install(self, render):
+        if os.geteuid() == 0:
+            pytest.skip("the owner would be root")
+        result, out = render()
+        assert result.returncode == 0, result.stderr
+        assert f"User={pwd.getpwuid(os.getuid()).pw_name}" in (out / "jabs-sync-agent.service").read_text()
+
+    def test_a_rerun_keeps_the_installed_user_and_read_all(self, render):
+        env = self.installed_unit(render, "[Service]\nUser=svc\nAmbientCapabilities=CAP_DAC_READ_SEARCH\n")
+        result, out = render(env=env)
+        service = (out / "jabs-sync-agent.service").read_text()
+        assert result.returncode == 0, result.stderr
+        assert "User=svc" in service and "AmbientCapabilities=CAP_DAC_READ_SEARCH" in service
+        assert "Keeping user svc" in result.stdout and "Keeping --read-all" in result.stdout
+
+    def test_flags_override_what_was_installed(self, render):
+        env = self.installed_unit(render, "[Service]\nUser=svc\nAmbientCapabilities=CAP_DAC_READ_SEARCH\n")
+        result, out = render("--user", "other", "--no-read-all", env=env)
+        service = (out / "jabs-sync-agent.service").read_text()
+        assert "User=other" in service and "CAP_DAC_READ_SEARCH" not in service
+
+    def test_the_command_is_rendered_for_this_install(self, render):
+        result, out = render("--user", "jim", "--name", "sync-test")
+        assert result.returncode == 0, result.stderr
+        command = (out / "sync-test.command").read_text()
+        assert f"# JABS wrapper for {render.root} (" in command and f'APP_DIR="{render.root}"' in command
+        assert not any(token in command for token in ("@APP_DIR@", "@OWNER@", "@NAME@"))
+        assert subprocess.run(["sh", "-n", str(out / "sync-test.command")], check=False).returncode == 0
+
+    def test_the_command_runs_the_app_as_the_owner(self, render):
+        if os.geteuid() == 0:
+            pytest.skip("root would need a second account")
+        result, out = render("--user", "jim")
+        assert result.returncode == 0, result.stderr
+        (render.root / ".venv").unlink()
+        (render.root / ".venv" / "bin").mkdir(parents=True)
+        fake = render.root / ".venv" / "bin" / "python"
+        fake.write_text('#!/bin/sh\necho "cwd=$PWD args=$*"\n')
+        fake.chmod(0o755)
+        command = out / "jabs-sync-agent.command"
+        command.chmod(0o755)
+        plain = subprocess.run([str(command)], capture_output=True, text=True, check=False)
+        with_args = subprocess.run([str(command), "update", "--check"], capture_output=True, text=True, check=False)
+        assert plain.stdout.strip() == f"cwd={render.root} args=-m app admin"
+        assert with_args.stdout.strip() == f"cwd={render.root} args=-m app update --check"
+
+    def test_wrapper_only_needs_root_and_excludes_no_wrapper(self, render):
+        script = str(render.root / "deploy" / "install.sh")
+        result = subprocess.run([script, "--wrapper-only", "--no-wrapper"], capture_output=True, text=True, check=False)
+        assert result.returncode != 0 and "contradict" in result.stderr
+        if os.geteuid() != 0:
+            result = subprocess.run([script, "--wrapper-only"], capture_output=True, text=True, check=False)
+            assert result.returncode != 0 and "run with sudo" in result.stderr
 
     def test_the_run_unit_is_a_template_that_runs_one_job(self, render):
         result, out = render("--user", "jim", "--name", "sync-test")
@@ -176,7 +237,7 @@ class TestJobCommands:
     def test_job_new_creates_a_file_with_its_own_id(self, home, capsys):
         write_config(home)
         (home / "config" / "templates").mkdir()
-        (home / "config" / "templates" / "job.yaml").write_text(
+        (home / "config" / "templates" / "full.yaml").write_text(
             'job_id: "00000000-0000-4000-8000-000000000000"\njob_name: "example"\n'
             'pairs:\n  - source: /p\n    destination: /q\n')
         assert run("job", "new", "photos") == 0

@@ -4,7 +4,7 @@ from pathlib import Path
 
 import pytest
 
-from app import settings
+from app import settings, update
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 
@@ -18,6 +18,12 @@ def clean_env(monkeypatch):
         monkeypatch.delenv(name, raising=False)
 
 
+@pytest.fixture(autouse=True)
+def no_real_git_clone(tmp_path_factory, monkeypatch):
+    """Tests never ask the network about releases or touch the developer's own clone; update tests set CODE_DIR."""
+    monkeypatch.setattr(update, "CODE_DIR", tmp_path_factory.mktemp("not-a-clone"))
+
+
 @pytest.fixture
 def home(tmp_path, monkeypatch) -> Path:
     """A throwaway install directory; the real config, .env and state are never touched."""
@@ -27,6 +33,7 @@ def home(tmp_path, monkeypatch) -> Path:
         "JOBS_DIR": tmp_path / "config" / "jobs", "COMMON_EXCLUDE_PATH": tmp_path / "config" / "common_exclude.yaml",
         "DATA_DIR": tmp_path / "data", "LOCK_DIR": tmp_path / "data" / "locks",
         "STATE_PATH": tmp_path / "data" / "state.json", "ENV_PATH": tmp_path / ".env",
+        "SECRETS_DIR": tmp_path / "secrets",
     }
     for name, value in paths.items():
         monkeypatch.setattr(settings, name, value)

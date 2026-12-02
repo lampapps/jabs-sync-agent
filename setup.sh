@@ -1,15 +1,24 @@
 #!/usr/bin/env bash
 # First-time setup: venv, dependencies, config files from the examples.
 # Safe to re-run; never overwrites existing files.
-# Usage: ./setup.sh [--dev]     (--dev also installs the test dependencies)
+# Usage: ./setup.sh [--dev] [--quiet]   (--dev also installs the test dependencies; --quiet skips the next-steps text)
 #        PYTHON=python3.11 ./setup.sh   (use another interpreter than python3)
 set -euo pipefail
 
 cd "$(dirname "${BASH_SOURCE[0]}")"
 DEV=0
-[[ ${1:-} == "--dev" ]] && DEV=1
+QUIET=0
+for arg in "$@"; do
+    case "$arg" in
+        --dev) DEV=1 ;;
+        --quiet) QUIET=1 ;;
+        *) echo "Usage: ./setup.sh [--dev] [--quiet]" >&2; exit 2 ;;
+    esac
+done
 
 die() { echo "error: $*" >&2; exit 1; }
+
+[[ $EUID -ne 0 ]] || die "do not run setup.sh as root: it would leave root-owned files the service cannot write (run it as the user that owns the install)"
 
 PYTHON=${PYTHON:-python3}
 command -v "$PYTHON" >/dev/null 2>&1 || die "$PYTHON was not found"
@@ -33,24 +42,27 @@ copy_if_missing() {  # copy_if_missing SRC DEST
     fi
 }
 copy_if_missing config/config.example.yaml config/config.yaml
+copy_if_missing config/common_exclude.example.yaml config/common_exclude.yaml
 copy_if_missing .env.example .env
 chmod 600 .env
 
 mkdir -p config/jobs data
-if [[ -z $(ls -A config/jobs 2>/dev/null) ]]; then
-    copy_if_missing config/templates/job.yaml config/jobs/example.yaml
-fi
 
-# Job files from before job ids (0.10.0), and the example copied above, get their id here.
+# Job files from before job ids (0.10.0) get their id here. No job is created: the console's New job offers the templates.
 .venv/bin/python -m app job adopt || true
 
 .venv/bin/python -m app config
 
+# The directory for the remotes' password files, and an empty file (chmod 600) for each remote already declared.
+.venv/bin/python -m app secrets || true
+
+((QUIET)) && exit 0
 cat <<EOT
 
 Next steps:
-  1. Edit config/config.yaml (email, rsync defaults) and .env (optional dashboard URL and key, SMTP login).
-  2. Add jobs:               .venv/bin/python -m app job new NAME   (then edit config/jobs/NAME.yaml, point each pair at real paths and enable a schedule)
-  3. Try a job:              .venv/bin/python -m app run JOB --dry-run
-  4. Install the timer:      sudo deploy/install.sh        (add --read-all to sync files you do not own)
+  1. Open the admin console:  .venv/bin/python -m app admin
+  2. Files tab: edit config.yaml (email, rsync defaults, remotes) and .env (optional dashboard URL and key, SMTP login).
+     A remote's password goes in secrets/NAME.secret (the Files tab creates and edits it).
+  3. Jobs tab: press n and choose a template, point each pair at real paths and enable a schedule; then dry-run it.
+  4. Service tab: install the timer (or: sudo deploy/install.sh, add --read-all to sync files you do not own).
 EOT

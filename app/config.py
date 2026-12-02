@@ -108,13 +108,18 @@ class Remote(_Model):
     host: str = Field(min_length=1)
     module: str = Field(min_length=1)
     user: str = ""
-    password_file: str = ""      # absolute path of a chmod 600 file holding only the module's password
+    password_file: str = ""      # absolute path of a chmod 600 file holding only the module's password; blank with
+                                 # a user means secrets/<remote name>.secret in the install directory
     port: int = Field(873, ge=1, le=65535)
 
     @field_validator("password_file")
     @classmethod
     def _password_file_absolute(cls, value: str) -> str:
         return _absolute(value)
+
+
+class UpdateConfig(_Model):
+    check: bool = True   # look for a newer release tag about once a day (never installs it)
 
 
 class Config(_Model):
@@ -125,6 +130,7 @@ class Config(_Model):
     remotes: dict[str, Remote] = Field(default_factory=dict)
     email: EmailConfig = Field(default_factory=EmailConfig)
     dashboard: DashboardConfig = Field(default_factory=DashboardConfig)
+    update: UpdateConfig = Field(default_factory=UpdateConfig)
 
     @field_validator("remotes")
     @classmethod
@@ -133,6 +139,13 @@ class Config(_Model):
             if not re.match(r"^[A-Za-z][A-Za-z0-9_-]*$", name):
                 raise ValueError(f"remote name '{name}' must start with a letter and use letters, digits, - and _")
         return value
+
+    @model_validator(mode="after")
+    def _default_password_files(self) -> "Config":
+        for name, remote in self.remotes.items():
+            if remote.user and not remote.password_file:
+                remote.password_file = str(settings.SECRETS_DIR / f"{name}.secret")
+        return self
 
 
 class Schedule(_Model):
