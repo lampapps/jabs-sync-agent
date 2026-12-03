@@ -7,7 +7,7 @@ The agent is installed from its git repository and always sits at a release tag 
 On a Debian or Ubuntu host (any systemd Linux works; the script only installs packages with `apt`), download the script, read it, and run it as root:
 
 ```bash
-curl -fsSLO https://raw.githubusercontent.com/lampapps/jabs-sync-agent/main/deploy/bootstrap.sh
+curl -fsSLO https://raw.githubusercontent.com/lampapps/sync_agent/main/deploy/bootstrap.sh
 less bootstrap.sh
 sudo bash bootstrap.sh
 ```
@@ -70,7 +70,7 @@ Every step can also be done on the command line (`jabs-sync-agent config`, `run 
 The same without the script, as the user that will own the install:
 
 ```bash
-git clone --branch vX.Y.Z https://github.com/lampapps/jabs-sync-agent.git /opt/jabs-sync-agent   # a release tag from the Tags page
+git clone --branch vX.Y.Z https://github.com/lampapps/sync_agent.git /opt/jabs-sync-agent   # a release tag from the Tags page
 cd /opt/jabs-sync-agent
 ./setup.sh
 sudo deploy/install.sh --wrapper-only     # the jabs-sync-agent command

@@ -21,7 +21,7 @@ A JABS (Just Another Backup Script) agent that mirrors directories with [rsync](
 On a Debian or Ubuntu host, download the script, read it, and run it as root. It asks before it installs anything:
 
 ```bash
-curl -fsSLO https://raw.githubusercontent.com/lampapps/jabs-sync-agent/main/deploy/bootstrap.sh
+curl -fsSLO https://raw.githubusercontent.com/lampapps/sync_agent/main/deploy/bootstrap.sh
 less bootstrap.sh
 sudo bash bootstrap.sh
 ```

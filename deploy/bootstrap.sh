@@ -14,7 +14,7 @@ set -euo pipefail
 
 # ---- this agent's identity -------------------------------------------------------------------------------
 NAME=jabs-sync-agent
-REPO_URL=https://github.com/lampapps/jabs-sync-agent.git
+REPO_URL=https://github.com/lampapps/sync_agent.git
 APT_PACKAGES_TOOLS=(git rsync)   # command -> apt package, same name; python is handled separately
 # ----------------------------------------------------------------------------------------------------------
 

@@ -25,7 +25,7 @@ class TestBootstrap:
         assert result.returncode == 0, result.stderr
         out = result.stdout
         assert "+ useradd --system --create-home --shell /bin/bash no-such-account" in out
-        assert f"clone --quiet --branch v0.0.1 https://github.com/lampapps/jabs-sync-agent.git {target}" in out
+        assert f"clone --quiet --branch v0.0.1 https://github.com/lampapps/sync_agent.git {target}" in out
         assert f"+ (as no-such-account) {target}/setup.sh --quiet" in out
         assert f"+ {target}/deploy/install.sh --name jabs-sync-agent --wrapper-only" in out
         assert f"+ {target}/deploy/install.sh --name jabs-sync-agent --read-all" in out
