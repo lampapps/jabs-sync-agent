@@ -44,6 +44,7 @@ To move to a newer release later: `jabs-sync-agent update` (see [Updating](docs/
 | [Updating](docs/updating.md) | Release tags, the `update` command, what an update checks and undoes |
 | [Configuration](docs/configuration.md) | Config files, secrets, job templates, job identity |
 | [Remotes](docs/remotes.md) | rsync daemon remotes, their password files, transfers with a NAS |
+| [Commands before and after a job](docs/hooks.md) | `pre_backup` and `post_backup` |
 | [Usage](docs/usage.md) | Scheduling, stopping at a clock time, every command, verifying, backup directory |
 | [Admin console](docs/admin-console.md) | The six tabs, running jobs, who may run it |
 | [How it works](docs/how-it-works.md) | Pairs, safety checks, stopping, state |

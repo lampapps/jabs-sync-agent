@@ -3,7 +3,7 @@
 import os
 import re
 from pathlib import Path
-from typing import Any, Optional, Union
+from typing import Any, Literal, Optional, Union
 
 import yaml
 from croniter import croniter
@@ -205,6 +205,32 @@ class Pair(_Model):
         return self.name.strip() or os.path.basename(source.path.rstrip("/")) or source.remote or "pair"
 
 
+class Hook(_Model):
+    """A command run before or after a job: an argument list run without a shell."""
+
+    command: list[str] = Field(min_length=1)
+    timeout: int = Field(300, gt=0, le=86400)    # seconds; the command is killed after this
+    on_failure: Literal["abort", "ignore"] = "abort"
+    output: Optional[str] = None                 # absolute file that receives the command's stdout
+    run_on_dry_run: bool = False
+
+    @field_validator("command")
+    @classmethod
+    def _check_command(cls, value: list[str]) -> list[str]:
+        if not all(value) or any("\0" in part for part in value):
+            raise ValueError("every part must be a non-empty string")
+        if "/" in value[0] and not value[0].startswith("/"):
+            raise ValueError("the program must be an absolute path or a bare name found on PATH, not a relative path")
+        return value
+
+    @field_validator("output")
+    @classmethod
+    def _output_absolute(cls, value: Optional[str]) -> Optional[str]:
+        if value is not None and (not value.startswith("/") or value.endswith("/") or "\0" in value):
+            raise ValueError("must be an absolute path to a file")
+        return value
+
+
 JOB_ID_PATTERN = r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
 # The template ships this placeholder; `job new` and `job adopt` replace it with a real id.
 NIL_JOB_ID = "00000000-0000-4000-8000-000000000000"
@@ -222,6 +248,8 @@ class JobFile(_Model):
     exclude: list[str] = Field(default_factory=list)
     use_common_exclude: Optional[bool] = None   # None = the global setting
     stop_at: Optional[str] = Field(None, pattern=r"^([01]\d|2[0-3]):[0-5]\d$")  # HH:MM local time
+    pre_backup: list[Hook] = Field(default_factory=list)
+    post_backup: list[Hook] = Field(default_factory=list)
 
     @field_validator("job_id")
     @classmethod
@@ -271,6 +299,8 @@ class Job(_Model):
     rsync: RsyncOptions
     exclude: list[str]
     stop_at: Optional[str] = None
+    pre_backup: list[Hook] = Field(default_factory=list)
+    post_backup: list[Hook] = Field(default_factory=list)
 
     def enabled_crons(self) -> list:
         return [s.cron for s in self.schedules if s.enabled]
@@ -370,7 +400,8 @@ def load_job(path: PathLike, cfg: Config) -> Job:
     return Job(
         job_id=raw.job_id, name=raw.job_name or path.stem, path=str(path), pairs=pairs, schedules=raw.schedules,
         verify_after_sync=cfg.verify_after_sync if raw.verify_after_sync is None else raw.verify_after_sync,
-        rsync=rsync, exclude=exclude, stop_at=raw.stop_at,
+        rsync=rsync, exclude=exclude, stop_at=raw.stop_at, pre_backup=raw.pre_backup,
+        post_backup=raw.post_backup,
     )
 
 

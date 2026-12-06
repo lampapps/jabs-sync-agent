@@ -12,6 +12,7 @@ A new install has no job files. `config/templates/` holds the starting points:
 | --- | --- |
 | `minimal.yaml` | Only what a job needs: its id and name, one pair and one (disabled) schedule |
 | `full.yaml` | Every setting a job can have, each explained and commented out |
+| `immich.yaml` | Mirror an Immich library after dumping its database, see [hooks](hooks.md) |
 
 In the admin console press `n` on the Jobs tab and choose a template; the console copies it to `config/jobs/NAME.yaml`, sets the name, gives the job its id and opens it in the editor. `jabs-sync-agent job new NAME` does the same with `full`. From a shell, copy the file yourself, set `job_name`, and give the copy its id:
 

@@ -1,0 +1,36 @@
+# =============================================================================
+# Template: Immich library mirrored to a second location, with its database dumped first
+# =============================================================================
+# The pre_backup command dumps the Immich PostgreSQL database into the library
+# folder, then the pair mirrors the library, so the copy always holds a database
+# dump that matches its files. See docs/hooks.md and hooks/immich-db-dump.sh.
+#
+# Requirements: the service user must be able to run `docker` (member of the
+# docker group; that group is root-equivalent). The unit may write only to the
+# folders listed by `python -m app paths`; the dump folder is added to that
+# list, so run `sudo deploy/install.sh` after editing this file.
+
+# Identifies this job on the dashboard and in the agent's state. Never edit or
+# copy it (a copied job file needs its own id: delete the line and run
+# `python -m app job adopt`).
+job_id: "00000000-0000-4000-8000-000000000000"
+
+# Name shown on the dashboard.
+job_name: "example"
+
+# Immich's UPLOAD_LOCATION is the source. Name the pair and do not rename it.
+pairs:
+  - name: "immich-library"
+    source: "/mnt/nas1/immich"
+    destination: "/mnt/nas2/immich"
+
+schedules:
+  - cron: "0 3 * * *"    # 3:00 AM daily
+    enabled: false
+
+# Dump the database into the source folder first. A failure stops the job and
+# every pair is reported failed, with the last good dump left in place.
+pre_backup:
+  - command: ["/opt/jabs-sync-agent/hooks/immich-db-dump.sh", "immich_postgres"]
+    output: "/mnt/nas1/immich/db-dump/immich-db.sql.gz"
+    timeout: 1800

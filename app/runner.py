@@ -9,7 +9,7 @@ import time
 import uuid
 from typing import Iterator, Optional
 
-from . import kuma, locking, mailer, passwords, rsync, schedule, settings, state
+from . import hooks, kuma, locking, mailer, passwords, rsync, schedule, settings, state
 from .config import Config, Job, Pair
 from .dashboard import Client
 from .rsync import RsyncError, StopRequest
@@ -73,6 +73,7 @@ def run_job(job: Job, cfg: Config, client: Client, dry_run: bool = False, stop: 
         logger.info("%s - will stop at %s (stop_at %s)", job.name, deadline.strftime("%Y-%m-%d %H:%M"), job.stop_at)
     try:
         result = _run_pairs(job, cfg, client, dry_run, stop, start)
+        _post_hooks(job, cfg, result, dry_run)
     finally:
         if deadline_timer is not None:
             deadline_timer.cancel()
@@ -85,9 +86,42 @@ def run_job(job: Job, cfg: Config, client: Client, dry_run: bool = False, stop: 
     return result["success"]
 
 
+def _post_hooks(job: Job, cfg: Config, result: dict, dry_run: bool) -> None:
+    """Run post_backup commands (they are not stopped by a stop request, so they can clean up); a failure is logged
+    and emailed but never changes the job's result."""
+    outcome = "stopped" if result["stopped"] else ("ok" if result["success"] else "failed")
+    env = hooks.hook_env(job.job_id, job.name, "post", dry_run, outcome)
+    error = hooks.run_hooks(job.post_backup, "post", env, _PairLogger(logger, {"label": job.name}), dry_run)
+    if error:
+        mailer.notify(cfg.email, "error", f"JABS sync post-backup command FAILED: {job.name}", error)
+
+
+def _fail_pairs(job: Job, client: Client, dry_run: bool, job_run_id: str, message: str) -> list:
+    """Every pair failed without starting (a pre_backup command failed); each is finalized on the dashboard."""
+    outcomes = []
+    for pair in job.pairs:
+        label, target_id, run_id = job.label(pair), pair.resolved_name(), str(uuid.uuid4())
+        client.send_sync_start(job.job_id, job.name, target_id, label, pair.source, pair.destination, run_id=run_id,
+                               job_run_id=job_run_id, dry_run=dry_run)
+        client.send_sync_complete(job.job_id, job.name, target_id, label, 0.0, run_id=run_id, job_run_id=job_run_id,
+                                  success=False, error_message=message, dry_run=dry_run)
+        outcomes.append({"name": target_id, "success": False, "stopped": False, "error": message, "files": 0, "bytes": 0})
+    return outcomes
+
+
 def _run_pairs(job: Job, cfg: Config, client: Client, dry_run: bool, stop: StopRequest, start: float) -> dict:
     job_run_id = str(uuid.uuid4())
     outcomes = []
+    pre_error = None
+    if job.pre_backup:
+        pre_error = hooks.run_hooks(job.pre_backup, "pre", hooks.hook_env(job.job_id, job.name, "pre", dry_run),
+                                    _PairLogger(logger, {"label": job.name}), dry_run, lambda: stop.requested)
+    if pre_error:
+        tag = "[DRY RUN] " if dry_run else ""
+        mailer.notify(cfg.email, "error", f"JABS sync FAILED: {job.name}", f"{tag}{pre_error}")
+        outcomes = _fail_pairs(job, client, dry_run, job_run_id, pre_error)
+        return {"success": False, "stopped": False, "finished_at": time.time(), "duration": time.time() - start,
+                "error": pre_error, "pairs": outcomes}
     for pair in job.pairs:
         if stop.requested:
             outcomes.append(_skip_stopped(job, pair, client, dry_run, job_run_id))
