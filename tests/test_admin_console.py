@@ -159,6 +159,19 @@ class TestStartup:
         drive(scenario)
 
 
+class TestEnvReload:
+    def test_the_dashboard_url_changed_outside_the_console_is_picked_up_when_a_tab_opens(self, home, monkeypatch):
+        monkeypatch.setenv("JABS_DASHBOARD_URL", "")
+
+        async def scenario(app, pilot):
+            assert not settings.dashboard_url()
+            (home / ".env").write_text("JABS_DASHBOARD_URL=http://dash:5002\n", encoding="utf-8")
+            await open_tab(pilot, "2")
+            await wait_for(pilot, lambda: settings.dashboard_url())
+
+        drive(scenario)
+
+
 class TestJobs:
     def test_lists_jobs_with_pairs_schedule_next_run_and_last_result(self, two_jobs):
         state.record_run(jid("alpha"), {"success": True, "finished_at": 1_800_000_000})
