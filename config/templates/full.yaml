@@ -67,14 +67,31 @@ schedules:
 #   on_failure:     abort (default) or ignore. A failing pre command that is
 #                   not ignored fails every pair without syncing; a failing
 #                   post command is only logged and emailed.
+#   dir:            absolute working folder for the command. It is created if
+#                   needed, made writable for the unit and passed to the
+#                   command as JABS_HOOK_DIR, so a script that writes files
+#                   needs the path only here. Run `sudo deploy/install.sh`
+#                   after adding or changing one.
 #   output:         absolute file that receives the command's stdout, replaced
-#                   only when the command succeeds
+#                   only when the command succeeds. strftime codes in the file
+#                   name (not the folder) are expanded at run time, e.g.
+#                   report-%Y-%m-%d.txt; old files are not deleted.
+#   writable:       more absolute folders the command writes to itself (made
+#                   writable for the unit like dir)
 #   run_on_dry_run: run on a dry run too (default false)
 # A stop (stop_at or `stop JOB`) during a pre command kills it and ends the run
 # as stopped. Post commands always run and are not stopped.
 # pre_backup:
 #   - command: ["/usr/local/bin/check-nas.sh"]
+#   # A script that writes into its dir (see hooks/immich-db-dump.sh).
+#   - command: ["/opt/jabs-sync-agent/hooks/immich-db-dump.sh", "immich_postgres"]
+#     dir: "/mnt/nas1/immich/db-dump"
 # post_backup:
+#   # Keep the newest 14 files matching the pattern in dir (arguments: pattern,
+#   # number to keep); nothing is deleted unless the job succeeded.
+#   - command: ["/opt/jabs-sync-agent/hooks/prune-old-files.sh", "immich-db-backup-*.sql.gz", "14"]
+#     dir: "/mnt/nas1/immich/db-dump"
+#     on_failure: ignore
 #   - command: ["/usr/local/bin/after-sync.sh"]
 #     on_failure: ignore
 

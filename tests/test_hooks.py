@@ -53,6 +53,13 @@ post_backup:
         assert "/var/lib/jabs/dumps" in ops.writable_paths(config.load_config())
 
 
+    def test_hook_dir_is_a_writable_path(self, home):
+        write_config(home)
+        write_job(home, "m", "pairs:\n  - {source: /a, destination: /b}\n"
+                             "pre_backup:\n  - command: [/bin/true]\n    dir: /var/lib/jabs/work/\n")
+        assert "/var/lib/jabs/work" in ops.writable_paths(config.load_config())
+
+
 class TestRunner:
     def test_a_failing_pre_command_fails_every_pair_and_copies_nothing(self, home, tmp_path, env):
         job = make_job(home, tmp_path, pairs=("one", "two"),
@@ -114,3 +121,11 @@ class TestOutputName:
     def test_date_codes_in_the_folder_are_rejected(self):
         with pytest.raises(ValueError):
             Hook(command=["/bin/true"], output="/var/%Y/db.sql")
+
+    def test_dir_is_created_and_passed_to_the_command(self, tmp_path):
+        import logging
+        from app import hooks
+        folder = tmp_path / "work"
+        hook = Hook(command=["/bin/sh", "-c", 'echo "$JABS_HOOK_DIR" > "$JABS_HOOK_DIR/seen"'], dir=str(folder))
+        assert hooks.run_hooks([hook], "pre", {}, logging.getLogger("t")) is None
+        assert (folder / "seen").read_text().strip() == str(folder)

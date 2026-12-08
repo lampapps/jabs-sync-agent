@@ -70,11 +70,15 @@ def _run_one(hook: Hook, env: dict, log: logging.Logger | logging.LoggerAdapter,
     """Run one hook; return why it failed, or None when it succeeded or was stopped."""
     # The command's stderr (and its stdout, unless `output` takes that) goes to a file, not a pipe, so a flood of
     # output can never stall it or fill memory; only the tail is read back.
+    if hook.dir:
+        env = {**env, "JABS_HOOK_DIR": hook.dir.rstrip("/") or "/"}
     captured = tempfile.TemporaryFile()
     stdout, partial = captured, None
     # strftime codes in the file name (e.g. %Y-%m-%d) are expanded at run time; the folder never has any.
     target = time.strftime(hook.output) if hook.output else None
     try:
+        if hook.dir:
+            os.makedirs(hook.dir, exist_ok=True)
         if target:
             folder = os.path.dirname(target)
             os.makedirs(folder, exist_ok=True)

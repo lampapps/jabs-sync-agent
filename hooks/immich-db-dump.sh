@@ -3,9 +3,10 @@
 #
 # Usage: immich-db-dump.sh [CONTAINER [DEST_DIR [IMMICH_URL]]]      (default container: immich_postgres)
 #
-# Without DEST_DIR the dump goes to stdout, for the hook's `output` file. With it, the dump is written to DEST_DIR as
+# DEST_DIR defaults to the hook's `dir` (JABS_HOOK_DIR). Without either the dump goes to stdout, for the hook's
+# `output` file. With one, the dump is written to DEST_DIR as
 # immich-db-backup-YYYYMMDDTHHMMSS-vIMMICH-pgPG.sql.gz, the name Immich's restore page expects (it reads the versions
-# from it); list DEST_DIR under the hook's `writable`. IMMICH_URL (default http://localhost:2283) is asked for the
+# from it); set the hook's `dir` (it makes the folder writable for the unit), or list DEST_DIR under `writable`. IMMICH_URL (default http://localhost:2283) is asked for the
 # Immich version. The file is written under a temporary name and renamed when complete, so a failed dump leaves
 # nothing behind.
 #
@@ -16,7 +17,7 @@
 set -uo pipefail
 
 CONTAINER=${1:-immich_postgres}
-DEST_DIR=${2:-}
+DEST_DIR=${2:-${JABS_HOOK_DIR:-}}
 IMMICH_URL=${3:-http://localhost:2283}
 
 command -v docker > /dev/null 2>&1 || { echo "docker is not installed" >&2; exit 1; }

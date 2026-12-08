@@ -212,8 +212,16 @@ class Hook(_Model):
     timeout: int = Field(300, gt=0, le=86400)    # seconds; the command is killed after this
     on_failure: Literal["abort", "ignore"] = "abort"
     output: Optional[str] = None                 # absolute file that receives the command's stdout
+    dir: Optional[str] = None                    # absolute folder the command works in: created, writable, JABS_HOOK_DIR
     writable: list[str] = Field(default_factory=list)  # absolute folders the command writes to itself
     run_on_dry_run: bool = False
+
+    @field_validator("dir")
+    @classmethod
+    def _dir_absolute(cls, value: Optional[str]) -> Optional[str]:
+        if value is not None and (not value.startswith("/") or "\0" in value):
+            raise ValueError("must be an absolute path to a folder")
+        return value
 
     @field_validator("writable")
     @classmethod
