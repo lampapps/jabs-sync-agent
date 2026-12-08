@@ -18,6 +18,7 @@ post_backup:
 | `timeout` | Seconds before the command and everything it started are killed. Default 300. |
 | `on_failure` | `abort` (default) or `ignore`. |
 | `output` | Absolute file that receives the command's stdout. It is replaced only when the command succeeds, and its folder is created if needed. The file name (not the folder) may hold `strftime` date codes, e.g. `immich-db-%Y-%m-%d.sql.gz`, expanded when the hook runs; old files are not deleted (see the Immich example for pruning). |
+| `writable` | Absolute folders the command writes to itself (not through `output`). They are added to the unit's writable directories. |
 | `run_on_dry_run` | Run on a dry run too. Default `false`: a dry run skips the commands. |
 
 ## How it runs
@@ -40,7 +41,7 @@ post_backup:
 
 The `immich` [template](configuration.md#job-templates) mirrors Immich's library folder and first runs [hooks/immich-db-dump.sh](../hooks/immich-db-dump.sh), which runs `pg_dumpall` inside the database container and writes the gzipped dump to stdout; the hook's `output` puts it in the source folder, so the pair copies it together with the library. The database user is read from the container, so no password is stored. The service user must be in the `docker` group (root-equivalent, so grant it knowingly), and `output` must be in a folder the service user can write. If the dump fails the job fails and the last good dump stays.
 
-With a dated `output` name every run adds a file. [hooks/prune-old-files.sh](../hooks/prune-old-files.sh) is a `post_backup` command that keeps the newest N: `["/opt/jabs-sync-agent/hooks/prune-old-files.sh", "/mnt/nas1/immich/db-dump", "immich-db-*.sql.gz", "14"]` (folder, file name pattern, number to keep). It looks only at matching files directly in that folder, orders them by modification time, and deletes nothing unless the job succeeded. The folder must be the folder of the pre hook's `output`, which is what makes it writable for the unit.
+Immich's restore page reads the Immich and PostgreSQL versions from the dump's file name (`immich-db-backup-20261208T003000-v3.4.1-pg14.19.sql.gz`), which a fixed or date-only `output` name cannot give. So give the script a destination folder instead: `["/opt/jabs-sync-agent/hooks/immich-db-dump.sh", "immich_postgres", "/mnt/nas1/immich/db-dump"]` with `writable: ["/mnt/nas1/immich/db-dump"]`. It asks Immich (`http://localhost:2283`, or a third argument) for its version and writes the file itself. Every run adds a file. [hooks/prune-old-files.sh](../hooks/prune-old-files.sh) is a `post_backup` command that keeps the newest N: `["/opt/jabs-sync-agent/hooks/prune-old-files.sh", "/mnt/nas1/immich/db-dump", "immich-db-backup-*.sql.gz", "14"]` (folder, file name pattern, number to keep). It looks only at matching files directly in that folder, orders them by modification time, and deletes nothing unless the job succeeded. The folder must be writable for the unit, as the dump hook's `writable` makes it.
 
 ## Privileges and the hardened service
 

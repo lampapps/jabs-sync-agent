@@ -46,6 +46,13 @@ post_backup:
         assert "/var/lib/jabs/sysinfo" in ops.writable_paths(config.load_config())
 
 
+    def test_hook_writable_folders_are_writable_paths(self, home):
+        write_config(home)
+        write_job(home, "m", "pairs:\n  - {source: /a, destination: /b}\n"
+                             "pre_backup:\n  - command: [/bin/true]\n    writable: [/var/lib/jabs/dumps/]\n")
+        assert "/var/lib/jabs/dumps" in ops.writable_paths(config.load_config())
+
+
 class TestRunner:
     def test_a_failing_pre_command_fails_every_pair_and_copies_nothing(self, home, tmp_path, env):
         job = make_job(home, tmp_path, pairs=("one", "two"),

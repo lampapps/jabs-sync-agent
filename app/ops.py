@@ -290,6 +290,10 @@ def writable_paths(cfg: Config) -> list:
                 wanted.add(destination.path.rstrip("/") or "/")
             if job.pair_backup_dir(pair):
                 wanted.add(job.pair_backup_dir(pair).rstrip("/") or "/")
-        # Folders that hooks write their `output` files to; a hook cannot write anywhere else in the hardened unit.
-        wanted |= {os.path.dirname(hook.output) for hook in job.pre_backup + job.post_backup if hook.output}
+        # Folders that hooks write to (their `output` file's folder, or `writable`); a hook cannot write anywhere
+        # else in the hardened unit.
+        for hook in job.pre_backup + job.post_backup:
+            if hook.output:
+                wanted.add(os.path.dirname(hook.output))
+            wanted |= {folder.rstrip("/") or "/" for folder in hook.writable}
     return sorted(wanted)

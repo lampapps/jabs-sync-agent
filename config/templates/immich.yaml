@@ -31,11 +31,11 @@ schedules:
 # Dump the database into the source folder first. A failure stops the job and
 # every pair is reported failed, with the last good dump left in place.
 pre_backup:
-  - command: ["/opt/jabs-sync-agent/hooks/immich-db-dump.sh", "immich_postgres"]
-    output: "/mnt/nas1/immich/db-dump/immich-db-%Y-%m-%d.sql.gz"    # date codes expand at run time; old dumps are kept
+  - command: ["/opt/jabs-sync-agent/hooks/immich-db-dump.sh", "immich_postgres", "/mnt/nas1/immich/db-dump"]
+    writable: ["/mnt/nas1/immich/db-dump"]
     timeout: 1800
 
 # Keep the newest 14 dumps and delete older ones (only after a successful job).
 post_backup:
-  - command: ["/opt/jabs-sync-agent/hooks/prune-old-files.sh", "/mnt/nas1/immich/db-dump", "immich-db-*.sql.gz", "14"]
+  - command: ["/opt/jabs-sync-agent/hooks/prune-old-files.sh", "/mnt/nas1/immich/db-dump", "immich-db-backup-*.sql.gz", "14"]
     on_failure: ignore
