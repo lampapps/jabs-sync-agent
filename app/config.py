@@ -228,6 +228,8 @@ class Hook(_Model):
     def _output_absolute(cls, value: Optional[str]) -> Optional[str]:
         if value is not None and (not value.startswith("/") or value.endswith("/") or "\0" in value):
             raise ValueError("must be an absolute path to a file")
+        if value is not None and "%" in os.path.dirname(value):
+            raise ValueError("date codes such as %Y-%m-%d are allowed in the file name only, not in the folder")
         return value
 
 

@@ -72,9 +72,11 @@ def _run_one(hook: Hook, env: dict, log: logging.Logger | logging.LoggerAdapter,
     # output can never stall it or fill memory; only the tail is read back.
     captured = tempfile.TemporaryFile()
     stdout, partial = captured, None
+    # strftime codes in the file name (e.g. %Y-%m-%d) are expanded at run time; the folder never has any.
+    target = time.strftime(hook.output) if hook.output else None
     try:
-        if hook.output:
-            folder = os.path.dirname(hook.output)
+        if target:
+            folder = os.path.dirname(target)
             os.makedirs(folder, exist_ok=True)
             handle, partial = tempfile.mkstemp(dir=folder, prefix=".jabs-hook-")
             stdout = os.fdopen(handle, "wb")
@@ -96,8 +98,8 @@ def _run_one(hook: Hook, env: dict, log: logging.Logger | logging.LoggerAdapter,
             return f"timed out after {hook.timeout}s" + _detail(tail)
         if outcome != 0:
             return f"exited with status {outcome}" + _detail(tail)
-        if hook.output:
-            os.replace(partial, hook.output)
+        if target:
+            os.replace(partial, target)
             partial = None
         return None
     except OSError as exc:

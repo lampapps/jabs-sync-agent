@@ -94,3 +94,16 @@ class TestRunner:
         put(tmp_path / "media" / "src", {"a.txt": "a"})
         runner.run_job(job, Config(), Recorder(), dry_run=True)
         assert not marker.exists()
+
+
+class TestOutputName:
+    def test_date_codes_in_the_file_name_are_expanded(self, tmp_path):
+        import logging
+        from app import hooks
+        hook = Hook(command=["/bin/echo", "dump"], output=str(tmp_path / "db-%Y-%m-%d.sql"))
+        assert hooks.run_hooks([hook], "pre", {}, logging.getLogger("t")) is None
+        assert [p.name for p in tmp_path.iterdir()] == [time.strftime("db-%Y-%m-%d.sql")]
+
+    def test_date_codes_in_the_folder_are_rejected(self):
+        with pytest.raises(ValueError):
+            Hook(command=["/bin/true"], output="/var/%Y/db.sql")
