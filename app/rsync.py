@@ -286,9 +286,10 @@ def sync(source: str, destination: str, options: RsyncOptions, exclude: Optional
             "bytes_transferred": transferred, "returncode": returncode}
 
 
-def count_diffs(source: str, destination: str, options: RsyncOptions, exclude: Optional[list] = None,
-                checksum: bool = False, stop: Optional[StopRequest] = None, remotes: Optional[dict] = None) -> int:
-    """How many items a dry run would still change; 0 means the two sides agree.
+def list_diffs(source: str, destination: str, options: RsyncOptions, exclude: Optional[list] = None,
+               checksum: bool = False, stop: Optional[StopRequest] = None, remotes: Optional[dict] = None) -> list:
+    """The itemized lines (rsync -i format, change flags then path) a dry run would still change; empty means the
+    two sides agree.
 
     The quick form compares size and mtime only. checksum=True reads every file on both sides (slow).
     """
@@ -307,7 +308,12 @@ def count_diffs(source: str, destination: str, options: RsyncOptions, exclude: O
     returncode, stdout, stderr = _execute(args, None, options.max_duration, stop)
     if returncode != 0 and returncode not in PARTIAL_TRANSFER_CODES:
         raise _failure(returncode, stderr)
-    return sum(1 for line in stdout.splitlines() if _ITEMIZE_LINE_RE.match(line))
+    return [line for line in stdout.splitlines() if _ITEMIZE_LINE_RE.match(line)]
+
+
+def count_diffs(*args, **kwargs) -> int:
+    """How many items a dry run would still change; 0 means the two sides agree (see list_diffs)."""
+    return len(list_diffs(*args, **kwargs))
 
 
 def check_path_accessible(path: str) -> bool:

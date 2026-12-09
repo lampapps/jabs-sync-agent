@@ -120,12 +120,13 @@ class TestRunJob:
     def test_a_verify_mismatch_is_reported_and_emailed_but_the_sync_stays_good(self, home, tmp_path, env, monkeypatch):
         job = make_job(home, tmp_path)
         put(tmp_path / "media" / "src", {"a.txt": "a"})
-        monkeypatch.setattr(runner.rsync, "count_diffs", lambda *a, **k: 3)
+        monkeypatch.setattr(runner.rsync, "list_diffs", lambda *a, **k: [">f.st...... a.txt"] * 3)
         client = Recorder()
         assert runner.run_job(job, Config(), client) is True
         result = client.first("send_check_result")
         assert result[2]["success"] is False and result[2]["mismatch_count"] == 3
         assert [n[0] for n in env["notices"]] == ["backup_complete", "error"]
+        assert ">f.st...... a.txt" in env["notices"][1][-1]
 
     def test_a_destination_without_enough_free_space_fails_the_pair(self, home, tmp_path, env):
         job = make_job(home, tmp_path, extra="rsync:\n  min_free_bytes: 999999999999999999\n")

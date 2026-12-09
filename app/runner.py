@@ -293,14 +293,17 @@ def _sync_pair(job: Job, pair: Pair, cfg: Config, client: Client, dry_run: bool,
     return outcome
 
 
+MAX_LISTED_DIFFS = 50
+
+
 def _quick_verify(job: Job, pair: Pair, cfg: Config, client: Client, log, run_id: str, stop: StopRequest) -> None:
     """Size and mtime comparison after a sync. A failing verify is reported, but the sync that finished stays good."""
     label, target_id = job.label(pair), pair.resolved_name()
     try:
         log.info("Running quick verify (size/mtime only)")
         client.send_sync_stage(job.job_id, job.name, target_id, label, "Verifying (quick)", run_id=run_id)
-        mismatches = rsync.count_diffs(pair.source, pair.destination, job.rsync, exclude=job.pair_excludes(pair),
-                                       stop=stop, remotes=cfg.remotes)
+        diffs = rsync.list_diffs(pair.source, pair.destination, job.rsync, exclude=job.pair_excludes(pair),
+                                 stop=stop, remotes=cfg.remotes)
     except RsyncError as exc:
         if stop.requested:
             log.info("Quick verify interrupted by the stop request")
@@ -308,13 +311,18 @@ def _quick_verify(job: Job, pair: Pair, cfg: Config, client: Client, log, run_id
         log.error("Quick verify FAILED to run: %s", exc)
         client.send_check_result(job.job_id, job.name, target_id, label, run_id, success=False, error_message=str(exc))
         return
+    mismatches = len(diffs)
     if mismatches == 0:
         log.info("Quick verify passed")
         client.send_check_result(job.job_id, job.name, target_id, label, run_id, success=True)
         return
-    log.warning("Quick verify found %d mismatched item(s)", mismatches)
+    shown = diffs[:MAX_LISTED_DIFFS]
+    more = f"\n... and {mismatches - len(shown)} more" if mismatches > len(shown) else ""
+    listing = "\n".join(shown) + more
+    log.warning("Quick verify found %d mismatched item(s):\n%s", mismatches, listing)
     client.send_check_result(job.job_id, job.name, target_id, label, run_id, success=False, mismatch_count=mismatches,
                              error_message=f"{mismatches} item(s) differ between source and destination")
     mailer.notify(cfg.email, "error", f"JABS sync quick verify found mismatches: {label}",
                   f"Quick verify after sync of {label} found {mismatches} mismatched item(s).\n"
-                  f"Source: {pair.source}\nDestination: {pair.destination}")
+                  f"Source: {pair.source}\nDestination: {pair.destination}\n\n"
+                  f"Differences (rsync itemize flags, then path):\n{listing}")
