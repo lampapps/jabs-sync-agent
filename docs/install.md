@@ -62,7 +62,7 @@ The [admin console](admin-console.md) page lists every tab.
    sudo /opt/jabs-sync-agent/deploy/install.sh --read-all
    ```
 
-6. **Check it.** Tab `5` Service shows the service and timer and `l` follows the journal; tab `4` Diagnostics `t` runs a tick now.
+6. **Check it.** Tab `5` Service shows the service and timer and the journal of the selected one (`/` filters it, `f` pauses it); tab `4` Diagnostics `t` runs a tick now.
 
 Every step can also be done on the command line (`jabs-sync-agent config`, `run JOB --dry-run`; see [Commands](usage.md#commands)).
 
